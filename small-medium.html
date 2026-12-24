@@ -3,7 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mannheim Depot Optimizer v1.6.9</title>
+<title>Mannheim Depot Optimizer — Smart Route TEST</title>
+<script>
+/* Smart Route capture validation. Runs entirely in the browser; no network or persistent storage. */
+(function(root){
+  'use strict';
+  const validCount=x=>Number.isSafeInteger(x)&&x>=0;
+  const zip=x=>typeof x==='string'&&/^\d{5}$/.test(x);
+  function validate(data){
+    const fail=msg=>{throw new Error(msg)};
+    if(!data||data.schemaVersion!==1||data.source!=='jd-smart-route-frontend'||data.scope!=='small-medium'||data.verifiedAgainstDisplayedTotals!==true)fail('Choose a completed Small & Medium Smart Route JSON export.');
+    if(!Array.isArray(data.routes)||!Array.isArray(data.postcodes)||!data.routes.length||data.routes.length>1000||![data.totalRoutes,data.totalStops,data.totalParcels].every(validCount)||!data.totalStops)fail('Invalid or empty Smart Route totals.');
+    if(typeof data.capturedAt!=='string'||!Number.isFinite(Date.parse(data.capturedAt)))fail('Missing or invalid capture timestamp.');
+    const ids=new Set(),routesSeen=new Set(),byZip=new Map(),routes=[];let stops=0,parcels=0;
+    for(const route of data.routes){
+      if(!route||typeof route.routeCode!=='string'||!/^RT\d{8,}$/.test(route.routeCode)||routesSeen.has(route.routeCode)||!validCount(route.stopCount)||!validCount(route.parcelCount)||!Array.isArray(route.stops))fail('Invalid or duplicate route.');
+      routesSeen.add(route.routeCode);let routeParcels=0;const rs=[];
+      for(const row of route.stops){
+        if(!row||row.routeCode!==route.routeCode||!zip(row.postcode)||!validCount(row.parcels)||typeof row.localStopId!=='string'||!row.localStopId.startsWith(route.routeCode+'-')||!/^\d+$/.test(row.localStopId.slice(route.routeCode.length+1))||ids.has(row.localStopId))fail('Invalid or duplicate stop in '+route.routeCode+'.');
+        ids.add(row.localStopId);routeParcels+=row.parcels;stops++;parcels+=row.parcels;
+        if(!validCount(stops)||!validCount(parcels)||stops>100000)fail('Capture exceeds supported size.');
+        const p=byZip.get(row.postcode)||{postcode:row.postcode,stops:0,parcels:0};p.stops++;p.parcels+=row.parcels;byZip.set(row.postcode,p);
+        rs.push({localStopId:row.localStopId,routeCode:route.routeCode,postcode:row.postcode,parcels:row.parcels});
+      }
+      if(rs.length!==route.stopCount||routeParcels!==route.parcelCount)fail('Route counts do not match '+route.routeCode+'.');
+      routes.push({routeCode:route.routeCode,stopCount:rs.length,parcelCount:routeParcels,stops:rs});
+    }
+    if(routes.length!==data.totalRoutes||stops!==data.totalStops||parcels!==data.totalParcels)fail('Capture totals do not match its stop records.');
+    const declared=new Set();for(const p of data.postcodes){const actual=p&&byZip.get(p.postcode);if(!actual||declared.has(p.postcode)||p.stops!==actual.stops||p.parcels!==actual.parcels)fail('Postcode totals do not match the underlying stop records.');declared.add(p.postcode);}
+    if(declared.size!==byZip.size)fail('Capture is missing postcode totals.');
+    return {capturedAt:data.capturedAt,totalRoutes:routes.length,totalStops:stops,totalParcels:parcels,routes,byZip:Object.fromEntries(byZip)};
+  }
+  function stopCount(capture,pins){return capture?pins.reduce((n,z)=>n+(capture.byZip[z]?.stops||0),0):null;}
+  function differences(capture,delivery){if(!capture)return[];return [...new Set([...Object.keys(capture.byZip),...Object.keys(delivery)])].map(postcode=>({postcode,planner:delivery[postcode]||0,smartRoute:capture.byZip[postcode]?.parcels||0})).filter(p=>p.planner!==p.smartRoute).sort((a,b)=>a.postcode.localeCompare(b.postcode));}
+  root.SmartRouteImport={validate,stopCount,differences};
+})(globalThis);
+
+</script>
 <link rel="preconnect" href="https://unpkg.com">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -33,14 +69,14 @@
 
 @media(max-width:1100px){.optimizer-drivers{grid-template-columns:repeat(2,minmax(0,1fr))}.optimizer-grid{grid-template-columns:1fr}.optimizer-view{padding:0 12px 12px}}
 
-.linked-file-badge{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155;font-size:13px;font-weight:700}.optimizer-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.legacy-itms-upload{display:none!important}
+.smart-route-panel{margin:8px 12px;padding:10px;border:1px solid #cce0e2;border-radius:10px;background:#f4faf9;color:#183748;font-size:12px}.smart-route-panel .sr-head{font-weight:750;margin:0 0 7px}.smart-route-controls{display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap}.sr-auto-status{flex:1;min-width:120px;font-size:12px;font-weight:650;color:#536976;line-height:1.45;overflow-wrap:anywhere}.sr-auto-status[data-state="synced"]{color:#0f766e}.sr-auto-status[data-state="warning"]{color:#9a531c}.smart-route-controls .btn{font-size:11px;padding:7px 9px}.smart-route-summary{margin:7px 0 0;line-height:1.55;overflow-wrap:anywhere}.smart-route-warning{margin:6px 0 0;color:#9a531c;line-height:1.45;overflow-wrap:anywhere}.smart-route-warning:empty{display:none}.sr-driver-count{font-size:11px;color:#0f766e;font-weight:650;margin-top:3px}.sr-stop-count{color:#0f766e;font-weight:750}.linked-file-badge{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155;font-size:13px;font-weight:700}.optimizer-upload-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.legacy-itms-upload{display:none!important}
 </style>
 </head>
 <body>
 <div class="app">
-<header class="topbar"><button class="menu-btn" id="menuBtn" aria-label="Open menu"><span></span><span></span><span></span></button><div class="brand-wrap"><div><div class="brand-kicker">DEPOT PLANNING</div><div class="brand-title">Mannheim Depot Optimizer</div><div class="brand-sub">Pure frontend · HTML + CSS + JavaScript · neutral basemap</div></div></div><div class="depot-pill"><span class="dot"></span>Adam-Opel-Straße 22 · 67227 Frankenthal</div></header>
-<section class="toolbar"><button class="btn primary" id="itmsPageImportBtn" type="button">📡 Import latest ITMS data</button><input id="fileInput" type="file" accept=".xlsx,.xls,.csv" hidden><button class="btn legacy-itms-upload" id="uploadBtn">Upload delivery Excel</button><button class="btn legacy-itms-upload" id="pickupUploadBtn">Upload AS pickup Excel</button><input id="pickupFileInput" type="file" accept=".xlsx,.xls,.csv" hidden><div class="pickup-control"><div class="pickup-copy"><span class="pickup-title">Customer pickups</span><span class="pickup-sub">Subtract from 67227</span></div><button class="pickup-step" id="pickupMinus" type="button" title="Remove one pickup">−</button><input class="pickup-number" id="pickupCountInput" type="number" min="0" value="0" inputmode="numeric" aria-label="Customer pickup count"><button class="pickup-step" id="pickupPlus" type="button" title="Add one pickup">+</button><span class="pickup-limit" id="pickupLimit">max 0</span></div><button class="btn legacy-itms-upload" id="redeliveryUploadBtn">Upload redelivery Excel</button><input id="redeliveryFileInput" type="file" accept=".xlsx,.xls,.csv" hidden><button class="btn primary" id="exportBtn">Export Driver Plan PDF</button><button class="btn reset-plan" id="resetBtn">✕ Cancel / Clear</button><span class="file-name" id="fileName">No delivery ITMS capture</span><span class="file-name" id="pickupFileName">No pickup ITMS capture</span><span class="file-name" id="redeliveryFileName">No redelivery ITMS capture</span><div class="toolbar-spacer"></div><div class="metric"><div class="metric-label">Active PINs</div><div class="metric-value" id="mPins">0</div></div><div class="metric"><div class="metric-label">Packages</div><div class="metric-value" id="mPackages">0</div></div><div class="metric"><div class="metric-label">AS pickups</div><div class="metric-value" id="mPickups">0</div></div><div class="metric"><div class="metric-label">Customer pickups</div><div class="metric-value" id="mCustomerPickups">0</div></div><div class="metric"><div class="metric-label">Redeliveries</div><div class="metric-value" id="mRedeliveries">0</div></div><div class="metric"><div class="metric-label">Drivers</div><div class="metric-value">10</div></div></section>
-<main class="workspace"><div id="map"><div class="empty" id="emptyState">Upload the daily Excel file to begin.</div><button class="map-expand-btn" id="expandMapBtn" type="button">⛶ Expand Full Driver Map</button><div class="expanded-map-badge" id="expandedMapBadge">ALL DRIVER TERRITORIES<span>Assigned PINs shown by driver color</span></div></div><aside class="side"><div class="side-head"><div><div class="eyebrow">LIVE PLANNING</div><div class="side-title">Driver planning</div></div><div class="driver-count-control"><span>Drivers today</span><button type="button" id="driverMinus">−</button><b id="driverCountValue">4</b><button type="button" id="driverPlus">+</button></div><div class="status" id="activeStatus">No driver</div></div><div class="hint">Activate one driver, then click postcode areas directly on the map. Click a selected postcode again to remove it. Click DONE when the driver's territory is complete.</div><div class="driver-list" id="drivers"></div><div id="activeCard"></div><div class="completed-box"><div class="completed-title">Completed drivers</div><div id="completed"></div></div></aside></main>
+<header class="topbar"><button class="menu-btn" id="menuBtn" aria-label="Open menu"><span></span><span></span><span></span></button><div class="brand-wrap"><div><div class="brand-kicker">DEPOT PLANNING</div><div class="brand-title">Mannheim Depot Optimizer <span style="font-size:12px;color:#0f766e">SMART ROUTE TEST</span></div><div class="brand-sub">Pure frontend · HTML + CSS + JavaScript · neutral basemap</div></div></div><div class="depot-pill"><span class="dot"></span>Adam-Opel-Straße 22 · 67227 Frankenthal</div></header>
+<section class="toolbar"><button class="btn primary" id="itmsPageImportBtn" type="button">📡 Import latest ITMS data</button><input id="fileInput" type="file" accept=".xlsx,.xls,.csv" hidden><button class="btn legacy-itms-upload" id="uploadBtn">Upload delivery Excel</button><button class="btn legacy-itms-upload" id="pickupUploadBtn">Upload AS pickup Excel</button><input id="pickupFileInput" type="file" accept=".xlsx,.xls,.csv" hidden><div class="pickup-control"><div class="pickup-copy"><span class="pickup-title">Customer pickups</span><span class="pickup-sub">Subtract from 67227</span></div><button class="pickup-step" id="pickupMinus" type="button" title="Remove one pickup">−</button><input class="pickup-number" id="pickupCountInput" type="number" min="0" value="0" inputmode="numeric" aria-label="Customer pickup count"><button class="pickup-step" id="pickupPlus" type="button" title="Add one pickup">+</button><span class="pickup-limit" id="pickupLimit">max 0</span></div><button class="btn legacy-itms-upload" id="redeliveryUploadBtn">Upload redelivery Excel</button><input id="redeliveryFileInput" type="file" accept=".xlsx,.xls,.csv" hidden><button class="btn primary" id="exportBtn">Export Driver Plan PDF</button><button class="btn reset-plan" id="resetBtn">✕ Cancel / Clear</button><span class="file-name" id="fileName">No delivery ITMS capture</span><span class="file-name" id="pickupFileName">No pickup ITMS capture</span><span class="file-name" id="redeliveryFileName">No redelivery ITMS capture</span><div class="toolbar-spacer"></div><div class="metric"><div class="metric-label">Active PINs</div><div class="metric-value" id="mPins">0</div></div><div class="metric"><div class="metric-label">Packages</div><div class="metric-value" id="mPackages">0</div></div><div class="metric" id="smartRouteMetric" hidden><div class="metric-label">Stops (JD)</div><div class="metric-value" id="mSmartStops">—</div></div><div class="metric"><div class="metric-label">AS pickups</div><div class="metric-value" id="mPickups">0</div></div><div class="metric"><div class="metric-label">Customer pickups</div><div class="metric-value" id="mCustomerPickups">0</div></div><div class="metric"><div class="metric-label">Redeliveries</div><div class="metric-value" id="mRedeliveries">0</div></div><div class="metric"><div class="metric-label">Drivers</div><div class="metric-value">10</div></div></section>
+<main class="workspace"><div id="map"><div class="empty" id="emptyState">Upload the daily Excel file to begin.</div><button class="map-expand-btn" id="expandMapBtn" type="button">⛶ Expand Full Driver Map</button><div class="expanded-map-badge" id="expandedMapBadge">ALL DRIVER TERRITORIES<span>Assigned PINs shown by driver color</span></div></div><aside class="side"><div class="side-head"><div><div class="eyebrow">LIVE PLANNING</div><div class="side-title">Driver planning</div></div><div class="driver-count-control"><span>Drivers today</span><button type="button" id="driverMinus">−</button><b id="driverCountValue">4</b><button type="button" id="driverPlus">+</button></div><div class="status" id="activeStatus">No driver</div></div><div class="hint">Activate one driver, then click postcode areas directly on the map. Click a selected postcode again to remove it. Click DONE when the driver's territory is complete.</div><section class="smart-route-panel" aria-label="Smart Route data"><div class="sr-head">Smart Route stop counts</div><div class="smart-route-controls"><div class="sr-auto-status" id="smartRouteAutoStatus" data-protocol="1" data-state="waiting" role="status">Connecting to extension…</div><button class="btn" type="button" id="smartRouteClearBtn" disabled>Clear</button></div><p class="smart-route-summary" id="smartRouteSummary" role="status">Waiting for today’s verified Smart Route capture.</p><p class="smart-route-warning" id="smartRouteWarning" role="status"></p></section><div class="driver-list" id="drivers"></div><div id="activeCard"></div><div class="completed-box"><div class="completed-title">Completed drivers</div><div id="completed"></div></div></aside></main>
 <div class="extractor-view" id="extractorView">
   <div class="extractor-shell">
     <div class="extractor-header">
@@ -160,6 +196,117 @@ const ZONE_COLORS={1:'#F4D35E',2:'#E98B8B',3:'#7EA6E0',4:'#8FCB9B',5:'#B58AC8',6
 const DEPOT=[49.54543,8.34155];
 let geojson=null,map=null,zipLayer=null,labelLayer=null,counts={},rawCounts={},pickupCounts={},pickupCount=0,redeliveryCounts={},features={},assignments={},names={},completed=new Set(),activeDriver=null;
 let mapUpdateSuspended=false;
+let smartRouteCapture=null,smartRouteStandalone=false;
+let smartRouteClearedThrough=0,smartRouteAppliedAt=null,smartRouteDeclinedAt=null;
+let smartRoutePullId=null,smartRoutePullDone=false,smartRoutePullTries=0,smartRoutePullTimer=null;
+const SMART_ROUTE_PLANNER_ORIGIN='https://mannheim-depot-optimiser-smart-route-test.onrender.com';
+function smartRoutePageAllowed(){return window.top===window&&window.location.origin===SMART_ROUTE_PLANNER_ORIGIN&&window.location.pathname==='/small-medium.html'}
+function smartRouteStatus(message,state='waiting'){
+  const el=document.getElementById('smartRouteAutoStatus');if(!el)return;el.textContent=message;el.dataset.state=state;
+}
+function smartStops(pins){return window.SmartRouteImport.stopCount(smartRouteCapture,pins)||0}
+function smartStopText(pins){return smartRouteCapture?` · ${smartStops(pins).toLocaleString()} stops`:''}
+function smartRouteRawCounts(){return smartRouteCapture?Object.fromEntries(Object.values(smartRouteCapture.byZip).map(p=>[p.postcode,p.parcels])):{}}
+function smartRoutePopup(z){if(!smartRouteCapture)return '';const p=smartRouteCapture.byZip[z];return `<br>JD stops: ${p?.stops||0}<br>JD Smart Route parcels: ${p?.parcels||0}`;}
+function updateSmartRouteSummary(){
+  const metric=document.getElementById('smartRouteMetric'),sum=document.getElementById('smartRouteSummary'),warn=document.getElementById('smartRouteWarning');
+  if(!metric||!sum||!warn)return;metric.hidden=!smartRouteCapture;document.getElementById('smartRouteClearBtn').disabled=!smartRouteCapture;
+  if(!smartRouteCapture){document.getElementById('mSmartStops').textContent='—';sum.textContent='No Smart Route capture loaded. Capture all routes in JD; the website will receive it automatically.';warn.textContent='';return;}
+  const c=smartRouteCapture;document.getElementById('mSmartStops').textContent=c.totalStops.toLocaleString();
+  const assigned=Object.keys(c.byZip).filter(z=>owner(z)).reduce((n,z)=>n+c.byZip[z].stops,0);
+  sum.textContent=`${c.totalRoutes} routes · ${c.totalStops.toLocaleString()} stops · ${c.totalParcels.toLocaleString()} JD parcels. ${assigned} assigned stops, ${c.totalStops-assigned} unassigned. Captured ${new Date(c.capturedAt).toLocaleString()}. ${smartRouteStandalone?'Smart Route delivery-only source.':'Stops overlaid on existing ITMS delivery counts.'}`;
+  const diff=window.SmartRouteImport.differences(c,counts),messages=[];
+  if(diff.length)messages.push(`${diff.length} postcode parcel mismatch(es): ${diff.slice(0,4).map(p=>`${p.postcode} (${p.planner} planner / ${p.smartRoute} JD)`).join(', ')}${diff.length>4?'…':''}. Check the source snapshot; no parcels were added twice.`);
+  if(geojson?.features){const known=new Set(geojson.features.map(zipOf)),missing=Object.values(c.byZip).filter(p=>!known.has(p.postcode));if(missing.length)messages.push(`Missing map boundaries for ${missing.map(p=>p.postcode).join(', ')} (${missing.reduce((n,p)=>n+p.stops,0)} stops). These remain in the totals and cannot be assigned on the map.`);}
+  if(smartRouteStandalone)messages.push('Waybill matching and the separate optimizer require the normal ITMS delivery import.');
+  warn.textContent=messages.join(' ');
+}
+function refreshSmartRouteView(){
+  if(geojson&&!map){try{renderMap()}catch(e){console.warn('Map initialization failed',e);toast('Smart Route data loaded, but the map could not initialize. Check WebGL.');}}
+  updateMap();renderDrivers();renderActive();renderCompleted();updateMetrics();
+}
+// Smart Route snapshots arrive directly from the Chrome extension, not through an upload.
+function applySmartRouteSnapshot(data,mode){
+  const failed=error=>({ok:false,error});
+  let candidate;
+  try{candidate=window.SmartRouteImport.validate(data);}
+  catch(e){return failed('Invalid capture: '+(e.message||e));}
+  const when=Date.parse(candidate.capturedAt),date=new Date(when),now=new Date();
+  if(date.toDateString()!==now.toDateString()||when>Date.now()+5*60000)return failed('Capture is not from today. Capture all routes again.');
+  if(when<=smartRouteClearedThrough)return failed('This capture was cleared in this tab. Capture again or reopen the planner.');
+  if(smartRouteCapture){
+    const previousTime=Date.parse(smartRouteCapture.capturedAt);
+    if(when<previousTime)return failed('An older capture was ignored. The newer data is retained.');
+    if(when===previousTime){
+      if(JSON.stringify(candidate)!==JSON.stringify(smartRouteCapture))return failed('Conflicting snapshots have the same timestamp. Capture again.');
+      if(smartRouteAppliedAt===candidate.capturedAt){smartRouteStatus('Automatically synced','synced');return {ok:true,capturedAt:candidate.capturedAt};}
+    }
+    else if(Object.values(assignments).some(z=>z.length)){
+      if(mode==='pull'&&smartRouteDeclinedAt===candidate.capturedAt)return failed('New capture not applied. The existing plan was retained.');
+      if(!confirm('New Smart Route capture is ready. Replace the stop counts? Existing driver assignments will be retained.')){
+        smartRouteDeclinedAt=candidate.capturedAt;
+        return failed('New capture not applied. The existing plan was retained.');
+      }
+    }
+  }
+  const old={capture:smartRouteCapture,standalone:smartRouteStandalone,raw:rawCounts,pickup:pickupCount,name:document.getElementById('fileName').textContent,applied:smartRouteAppliedAt};
+  try{
+    if(!geojson)loadGeo();
+    const useStandalone=smartRouteStandalone||(!deliveryRawRows.length&&Object.keys(rawCounts).length===0);
+    smartRouteCapture=candidate;smartRouteStandalone=useStandalone;
+    if(useStandalone){
+      rawCounts=smartRouteRawCounts();applyPickupAdjustment();
+      document.getElementById('fileName').textContent=`Smart Route · ${candidate.totalParcels.toLocaleString()} delivery parcels`;
+    }
+    refreshSmartRouteView();
+    if(geojson&&(!map||!zipLayer))throw Error('Map could not initialize. Check graphics acceleration and reload when safe.');
+    smartRouteAppliedAt=candidate.capturedAt;smartRouteDeclinedAt=null;
+    smartRouteStatus('Automatically synced','synced');
+    toast(`Smart Route: ${candidate.totalStops.toLocaleString()} stops · ${candidate.totalParcels.toLocaleString()} parcels imported.`);
+    return {ok:true,capturedAt:candidate.capturedAt};
+  }catch(e){
+    smartRouteCapture=old.capture;smartRouteStandalone=old.standalone;rawCounts=old.raw;pickupCount=old.pickup;smartRouteAppliedAt=old.applied;
+    document.getElementById('fileName').textContent=old.name;
+    applyPickupAdjustment();try{refreshSmartRouteView()}catch(restoreError){console.warn('Smart Route display restore failed',restoreError);}
+    return failed('Could not apply capture: '+(e.message||e));
+  }
+}
+function requestSmartRoute(){
+  if(!smartRoutePageAllowed()||smartRoutePullDone)return;
+  if(!smartRoutePullId)smartRoutePullId='pull-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+  clearTimeout(smartRoutePullTimer);
+  window.postMessage({source:'mannheim-depot-planner',type:'SMART_ROUTE_SYNC_REQUEST',requestId:smartRoutePullId},window.location.origin);
+  if(++smartRoutePullTries<8)smartRoutePullTimer=setTimeout(requestSmartRoute,1200);
+  else smartRoutePullTimer=setTimeout(()=>{if(!smartRoutePullDone&&!smartRouteCapture)smartRouteStatus('Extension not connected. Update to v1.9.0 and reload this page.','warning');},1200);
+}
+window.addEventListener('message',e=>{
+  if(!smartRoutePageAllowed()||e.source!==window||e.origin!==window.location.origin)return;
+  const d=e.data;
+  if(d?.source!=='itms-parcel-capture-extension')return;
+  if(d.type==='SMART_ROUTE_SYNC_READY'){if(!smartRoutePullDone){smartRoutePullTries=0;requestSmartRoute();}return;}
+  if(d.type!=='SMART_ROUTE_SYNC_DATA'||typeof d.requestId!=='string'||d.requestId.length>128||!['pull','push'].includes(d.mode))return;
+  if(d.mode==='pull'&&(smartRoutePullDone||d.requestId!==smartRoutePullId))return;
+  if(d.mode==='pull'){smartRoutePullDone=true;clearTimeout(smartRoutePullTimer);}
+  let result;
+  if(d.status!=='ready'){
+    result={ok:false,error:String(d.message||'Waiting for today’s complete capture.').slice(0,250)};
+  }else result=applySmartRouteSnapshot(d.capture,d.mode);
+  if(result.ok&&d.mode==='push'){smartRoutePullDone=true;clearTimeout(smartRoutePullTimer);}
+  // A delayed pull response must not make a successfully imported newer snapshot look unsynced.
+  if(!result.ok){
+    if(!(d.mode==='pull'&&smartRouteCapture&&d.capture&&Date.parse(d.capture.capturedAt)<Date.parse(smartRouteCapture.capturedAt)))
+      smartRouteStatus(result.error+(smartRouteCapture?' Existing data retained.':''),'warning');
+  }
+  window.postMessage({source:'mannheim-depot-planner',type:'SMART_ROUTE_SYNC_ACK',requestId:d.requestId,...result},window.location.origin);
+});
+function clearSmartRouteLayer(){
+  if(!smartRouteCapture)return;
+  if(smartRouteStandalone&&!confirm('Clear the Smart Route delivery-only data and its inactive assignments?'))return;
+  const standalone=smartRouteStandalone;smartRouteClearedThrough=Math.max(smartRouteClearedThrough,Date.parse(smartRouteCapture.capturedAt));smartRouteAppliedAt=null;smartRouteCapture=null;smartRouteStandalone=false;smartRoutePullDone=true;clearTimeout(smartRoutePullTimer);smartRouteStatus('Cleared. Capture again in JD to sync new data.');
+  if(standalone){rawCounts={};pickupCount=0;applyPickupAdjustment();document.getElementById('fileName').textContent='No delivery file loaded';DRIVERS.forEach(d=>{assignments[d]=assignments[d].filter(z=>pinHasActivity(z));if(!assignments[d].length)completed.delete(d);});}
+  refreshSmartRouteView();toast('Smart Route stop layer cleared.');
+}
+
 let deliveryRawRows=[],deliveryHeaders=[],deliveryWaybillToZip={};
 let pickupRawRows=[],pickupHeaders=[],pickupFileName='',pickupMatchedRows=0,pickupUnmatchedRows=0;
 let redeliveryRawRows=[],redeliveryHeaders=[],redeliveryFileName='',redeliveryMatchedRows=0,redeliveryUnmatchedRows=0;
@@ -173,7 +320,7 @@ function packages(pins){return pins.reduce((s,z)=>s+(counts[z]||0),0)}
 function pickups(pins){return pins.reduce((s,z)=>s+(pickupCounts[z]||0),0)}
 function customerPickups(pins){return pins.includes('67227')?pickupCount:0}
 function redeliveries(pins){return pins.reduce((s,z)=>s+(redeliveryCounts[z]||0),0)}
-function pinActivity(z){return (counts[z]||0)+(pickupCounts[z]||0)+(redeliveryCounts[z]||0)+(z==='67227'?pickupCount:0)}
+function pinActivity(z){return (counts[z]||0)+(pickupCounts[z]||0)+(redeliveryCounts[z]||0)+(z==='67227'?pickupCount:0)+(smartRouteCapture?.byZip[z]?.stops||0)}
 function pinHasActivity(z){return pinActivity(z)>0}
 function pickupMaximum(){return Number(rawCounts['67227']||0)}
 function applyPickupAdjustment(){
@@ -192,11 +339,12 @@ function rebuildLabels(){
     if(!pinHasActivity(z))return;
     const center=visualCenter(f,layer);
     let detail='';
-    if(delivery) detail+=`<div class="count">${delivery.toLocaleString()}</div>`;
+    if(delivery||smartRouteCapture?.byZip[z]) detail+=`<div class="count">${smartRouteCapture?'P ':''}${delivery.toLocaleString()}</div>`;
+    if(smartRouteCapture?.byZip[z]) detail+=`<div class="activity-label sr-stop-count">S ${smartRouteCapture.byZip[z].stops.toLocaleString()}</div>`;
     if(as) detail+=`<div class="activity-label">AS ${as.toLocaleString()}</div>`;
     if(customer) detail+=`<div class="activity-label">CP ${customer.toLocaleString()}</div>`;
     if(red) detail+=`<div class="activity-label">RD ${red.toLocaleString()}</div>`;
-    const icon=L.divIcon({className:'',html:`<div class="zip-label"><div>${z}</div>${detail}</div>`,iconSize:[88,42],iconAnchor:[44,21]});
+    const icon=L.divIcon({className:'',html:`<div class="zip-label"><div>${z}</div>${detail}</div>`,iconSize:[88,smartRouteCapture?56:42],iconAnchor:[44,smartRouteCapture?28:21]});
     L.marker(center,{icon,interactive:false}).addTo(labelLayer)
   });
 }
@@ -262,7 +410,7 @@ function visualCenter(feature,layer){
   }
   return layer.getBounds().getCenter();
 }
-function renderMap(){if(map){updateMap();return} document.getElementById('emptyState')?.remove(); map=L.map('map',{preferCanvas:true,zoomControl:true,zoomAnimation:true,fadeAnimation:true,markerZoomAnimation:true}).setView([49.47,8.56],10);L.maplibreGL({style:'https://tiles.openfreemap.org/styles/positron',attribution:'OpenFreeMap © OpenMapTiles © OpenStreetMap contributors'}).addTo(map);zipLayer=L.geoJSON(geojson,{style:f=>style(f),onEachFeature:(f,l)=>{const z=zipOf(f);features[z]=l;l.on('click',e=>{L.DomEvent.stopPropagation(e);selectZip(z,l)});l.bindPopup(`<b>PIN ${z}</b><br>Delivery packages: ${(counts[z]||0).toLocaleString()}<br>AS pickups: ${(pickupCounts[z]||0).toLocaleString()}<br>Customer pickups: ${z==='67227'?pickupCount.toLocaleString():'0'}<br>Redeliveries: ${(redeliveryCounts[z]||0).toLocaleString()}<br>Zone: ${zoneOf(f)||'—'}`,{closeButton:false})}}).addTo(map);labelLayer=L.layerGroup().addTo(map);rebuildLabels();L.marker(DEPOT,{zIndexOffset:1000}).addTo(map);const note=L.control({position:'topright'});note.onAdd=()=>{const d=L.DomUtil.create('div','map-note');d.innerHTML='<b>Dynamic planner</b><br>Activate a driver, then click any active postcode area. AS-pickup-only PINs can also be assigned.';return d};note.addTo(map);const leg=L.control({position:'bottomleft'});leg.onAdd=()=>{const d=L.DomUtil.create('div','legend');let h='<b>Zones</b>';for(let z=1;z<=9;z++)h+=`<div class="legend-row"><span class="legend-swatch" style="background:${ZONE_COLORS[z]}"></span>Zone ${z}</div>`;h+='<div style="border-top:1px solid #ddd;margin-top:6px;padding-top:5px"><b>Drivers</b></div>';visibleDrivers().forEach((x,i)=>h+=`<div class="legend-row"><span class="legend-swatch" style="background:${DRIVER_COLORS[i]}"></span>${x}</div>`);d.innerHTML=h;return d};leg.addTo(map);const bounds=zipLayer.getBounds();if(bounds.isValid())map.fitBounds(bounds.pad(.06));}
+function renderMap(){if(map){updateMap();return} document.getElementById('emptyState')?.remove(); map=L.map('map',{preferCanvas:true,zoomControl:true,zoomAnimation:true,fadeAnimation:true,markerZoomAnimation:true}).setView([49.47,8.56],10);L.maplibreGL({style:'https://tiles.openfreemap.org/styles/positron',attribution:'OpenFreeMap © OpenMapTiles © OpenStreetMap contributors'}).addTo(map);zipLayer=L.geoJSON(geojson,{style:f=>style(f),onEachFeature:(f,l)=>{const z=zipOf(f);features[z]=l;l.on('click',e=>{L.DomEvent.stopPropagation(e);selectZip(z,l)});l.bindPopup(`<b>PIN ${z}</b><br>Delivery packages: ${(counts[z]||0).toLocaleString()}<br>AS pickups: ${(pickupCounts[z]||0).toLocaleString()}<br>Customer pickups: ${z==='67227'?pickupCount.toLocaleString():'0'}<br>Redeliveries: ${(redeliveryCounts[z]||0).toLocaleString()}${smartRoutePopup(z)}<br>Zone: ${zoneOf(f)||'—'}`,{closeButton:false})}}).addTo(map);labelLayer=L.layerGroup().addTo(map);rebuildLabels();L.marker(DEPOT,{zIndexOffset:1000}).addTo(map);const note=L.control({position:'topright'});note.onAdd=()=>{const d=L.DomUtil.create('div','map-note');d.innerHTML='<b>Dynamic planner</b><br>Activate a driver, then click any active postcode area. AS-pickup-only PINs can also be assigned.';return d};note.addTo(map);const leg=L.control({position:'bottomleft'});leg.onAdd=()=>{const d=L.DomUtil.create('div','legend');let h='<b>Zones</b>';for(let z=1;z<=9;z++)h+=`<div class="legend-row"><span class="legend-swatch" style="background:${ZONE_COLORS[z]}"></span>Zone ${z}</div>`;h+='<div style="border-top:1px solid #ddd;margin-top:6px;padding-top:5px"><b>Drivers</b></div>';visibleDrivers().forEach((x,i)=>h+=`<div class="legend-row"><span class="legend-swatch" style="background:${DRIVER_COLORS[i]}"></span>${x}</div>`);d.innerHTML=h;return d};leg.addTo(map);const bounds=zipLayer.getBounds();if(bounds.isValid())map.fitBounds(bounds.pad(.06));}
 function formatKm(km){return km<10?km.toFixed(1)+' km':Math.round(km).toLocaleString()+' km'}
 function selectZip(zip,l){
   if(!activeDriver){toast('Activate a driver first.');return}
@@ -285,11 +433,11 @@ function selectZip(zip,l){
   const a=assignments[activeDriver],i=a.indexOf(zip);
   if(i>=0){a.splice(i,1);toast(`PIN ${zip} removed from ${display(activeDriver)}.`)}
   else{a.push(zip);a.sort();const parts=[];if(counts[zip])parts.push(`${counts[zip]} delivery`);if(pickupCounts[zip])parts.push(`${pickupCounts[zip]} AS pickup`);if(zip==='67227'&&pickupCount)parts.push(`${pickupCount} customer pickup`);if(redeliveryCounts[zip])parts.push(`${redeliveryCounts[zip]} redelivery`);toast(`PIN ${zip} added${parts.length?' · '+parts.join(' · '):''}.`)}
-  l.setStyle(style(l.feature));renderActive();renderDrivers()}
-function renderDrivers(){const root=document.getElementById('drivers');root.innerHTML='';visibleDrivers().forEach((d,i)=>{const row=document.createElement('div');row.className='driver'+(activeDriver===d?' active':'')+(completed.has(d)?' completed':'');const cb=document.createElement('input');cb.type='checkbox';cb.checked=activeDriver===d;cb.disabled=false;cb.onchange=()=>{activeDriver=cb.checked?d:null;renderDrivers();renderActive()};const sw=document.createElement('span');sw.className='swatch';sw.style.background=DRIVER_COLORS[i];const main=document.createElement('div');main.className='driver-main';const label=document.createElement('div');label.className='driver-label';label.textContent=d;const inp=document.createElement('input');inp.className='name';inp.placeholder='Driver name';inp.value=names[d];inp.oninput=()=>{names[d]=inp.value;renderActive();renderCompleted()};main.append(label,inp);const right=document.createElement('div');right.className='driver-right';const c=document.createElement('span');c.className='driver-count';c.textContent=assignments[d].length?`${assignments[d].length} PINs`:'';right.appendChild(c);row.append(cb,sw,main);root.appendChild(row)})}
-function renderActive(){const root=document.getElementById('activeCard');root.innerHTML='';document.getElementById('activeStatus').textContent=activeDriver?display(activeDriver):'No driver';if(!activeDriver)return;const i=DRIVERS.indexOf(activeDriver),pins=assignments[activeDriver],card=document.createElement('div');card.className='active-card';card.style.borderLeftColor=DRIVER_COLORS[i];card.innerHTML=`<div class="active-title"><span class="swatch" style="background:${DRIVER_COLORS[i]}"></span> ${display(activeDriver)}</div><div class="active-sub">${activeDriver} · ${completed.has(activeDriver)?'COMPLETED · EDITABLE':'ACTIVE'}</div><div class="stats"><div class="stat"><b>${pins.length}</b><span>PINs</span></div><div class="stat"><b>${packages(pins).toLocaleString()}</b><span>PACKAGES</span></div><div class="stat"><b>${pickups(pins).toLocaleString()}</b><span>AS PICKUPS</span></div><div class="stat"><b>${redeliveries(pins).toLocaleString()}</b><span>REDELIVERIES</span></div></div><div></div>`;const done=document.createElement('button');done.className='done';done.textContent=`DONE — ${display(activeDriver)}`;done.disabled=!pins.length;done.onclick=()=>{completed.add(activeDriver);toast(`${display(activeDriver)} marked as done. You can still edit it later.`);activeDriver=null;renderDrivers();renderActive();renderCompleted();updateMap();};card.appendChild(done);const clear=document.createElement('button');clear.className='clear';clear.textContent=`Clear ${activeDriver}`;clear.onclick=()=>{assignments[activeDriver]=[];updateMap();renderActive();renderDrivers()};card.appendChild(clear);root.appendChild(card)}
-function renderCompleted(){const root=document.getElementById('completed');root.innerHTML='';let any=false;visibleDrivers().forEach((d,i)=>{if(!completed.has(d))return;any=true;const el=document.createElement('div');el.className='completed-item';el.style.borderLeftColor=DRIVER_COLORS[i];el.innerHTML=`<b>${display(d)}</b> <span style="color:#718096">(${d})</span><br>${assignments[d].length} PINs · ${packages(assignments[d]).toLocaleString()} packages · ${pickups(assignments[d]).toLocaleString()} AS pickups · ${redeliveries(assignments[d]).toLocaleString()} redeliveries`;const actions=document.createElement('div');actions.className='completed-actions';const reopen=document.createElement('button');reopen.className='mini';reopen.textContent='Edit';reopen.onclick=()=>{activeDriver=d;renderDrivers();renderActive();renderCompleted();};actions.appendChild(reopen);el.appendChild(actions);root.appendChild(el)});if(!any)root.innerHTML='<div class="hint">No driver territory completed yet.</div>'}
-function updatePopups(){if(!zipLayer)return;zipLayer.eachLayer(l=>{const z=zipOf(l.feature);l.setPopupContent(`<b>PIN ${z}</b><br>Delivery packages: ${(counts[z]||0).toLocaleString()}<br>AS pickups: ${(pickupCounts[z]||0).toLocaleString()}<br>Customer pickups: ${z==='67227'?pickupCount.toLocaleString():'0'}<br>Redeliveries: ${(redeliveryCounts[z]||0).toLocaleString()}<br>Zone: ${zoneOf(l.feature)||'—'}`)})}
+  l.setStyle(style(l.feature));renderActive();renderDrivers();updateSmartRouteSummary()}
+function renderDrivers(){const root=document.getElementById('drivers');root.innerHTML='';visibleDrivers().forEach((d,i)=>{const row=document.createElement('div');row.className='driver'+(activeDriver===d?' active':'')+(completed.has(d)?' completed':'');const cb=document.createElement('input');cb.type='checkbox';cb.checked=activeDriver===d;cb.disabled=false;cb.onchange=()=>{activeDriver=cb.checked?d:null;renderDrivers();renderActive()};const sw=document.createElement('span');sw.className='swatch';sw.style.background=DRIVER_COLORS[i];const main=document.createElement('div');main.className='driver-main';const label=document.createElement('div');label.className='driver-label';label.textContent=d;const inp=document.createElement('input');inp.className='name';inp.placeholder='Driver name';inp.value=names[d];inp.oninput=()=>{names[d]=inp.value;renderActive();renderCompleted()};main.append(label,inp);if(smartRouteCapture&&assignments[d].length){const stats=document.createElement('div');stats.className='sr-driver-count';stats.textContent=`${smartStops(assignments[d]).toLocaleString()} stops · ${packages(assignments[d]).toLocaleString()} parcels`;main.appendChild(stats)}const right=document.createElement('div');right.className='driver-right';const c=document.createElement('span');c.className='driver-count';c.textContent=assignments[d].length?`${assignments[d].length} PINs`:'';right.appendChild(c);row.append(cb,sw,main);root.appendChild(row)})}
+function renderActive(){const root=document.getElementById('activeCard');root.innerHTML='';document.getElementById('activeStatus').textContent=activeDriver?display(activeDriver):'No driver';if(!activeDriver)return;const i=DRIVERS.indexOf(activeDriver),pins=assignments[activeDriver],card=document.createElement('div');card.className='active-card';card.style.borderLeftColor=DRIVER_COLORS[i];card.innerHTML=`<div class="active-title"><span class="swatch" style="background:${DRIVER_COLORS[i]}"></span> ${display(activeDriver)}</div><div class="active-sub">${activeDriver} · ${completed.has(activeDriver)?'COMPLETED · EDITABLE':'ACTIVE'}</div><div class="stats"><div class="stat"><b>${pins.length}</b><span>PINs</span></div><div class="stat"><b>${packages(pins).toLocaleString()}</b><span>PACKAGES</span></div>${smartRouteCapture?`<div class="stat"><b>${smartStops(pins).toLocaleString()}</b><span>JD STOPS</span></div>`:''}<div class="stat"><b>${pickups(pins).toLocaleString()}</b><span>AS PICKUPS</span></div><div class="stat"><b>${redeliveries(pins).toLocaleString()}</b><span>REDELIVERIES</span></div></div><div></div>`;const done=document.createElement('button');done.className='done';done.textContent=`DONE — ${display(activeDriver)}`;done.disabled=!pins.length;done.onclick=()=>{completed.add(activeDriver);toast(`${display(activeDriver)} marked as done. You can still edit it later.`);activeDriver=null;renderDrivers();renderActive();renderCompleted();updateMap();};card.appendChild(done);const clear=document.createElement('button');clear.className='clear';clear.textContent=`Clear ${activeDriver}`;clear.onclick=()=>{assignments[activeDriver]=[];updateMap();renderActive();renderDrivers()};card.appendChild(clear);root.appendChild(card)}
+function renderCompleted(){const root=document.getElementById('completed');root.innerHTML='';let any=false;visibleDrivers().forEach((d,i)=>{if(!completed.has(d))return;any=true;const el=document.createElement('div');el.className='completed-item';el.style.borderLeftColor=DRIVER_COLORS[i];el.innerHTML=`<b>${display(d)}</b> <span style="color:#718096">(${d})</span><br>${assignments[d].length} PINs · ${packages(assignments[d]).toLocaleString()} packages${smartStopText(assignments[d])} · ${pickups(assignments[d]).toLocaleString()} AS pickups · ${redeliveries(assignments[d]).toLocaleString()} redeliveries`;const actions=document.createElement('div');actions.className='completed-actions';const reopen=document.createElement('button');reopen.className='mini';reopen.textContent='Edit';reopen.onclick=()=>{activeDriver=d;renderDrivers();renderActive();renderCompleted();};actions.appendChild(reopen);el.appendChild(actions);root.appendChild(el)});if(!any)root.innerHTML='<div class="hint">No driver territory completed yet.</div>'}
+function updatePopups(){if(!zipLayer)return;zipLayer.eachLayer(l=>{const z=zipOf(l.feature);l.setPopupContent(`<b>PIN ${z}</b><br>Delivery packages: ${(counts[z]||0).toLocaleString()}<br>AS pickups: ${(pickupCounts[z]||0).toLocaleString()}<br>Customer pickups: ${z==='67227'?pickupCount.toLocaleString():'0'}<br>Redeliveries: ${(redeliveryCounts[z]||0).toLocaleString()}${smartRoutePopup(z)}<br>Zone: ${zoneOf(l.feature)||'—'}`)})}
 function updateMap(){
   if(mapUpdateSuspended)return;
   if(!zipLayer)return;
@@ -299,8 +447,8 @@ function updateMap(){
   updateMetrics();
   renderCompleted();
 }
-function updateMetrics(){const active=new Set([...Object.keys(counts),...Object.keys(pickupCounts),...Object.keys(redeliveryCounts)]);if(pickupCount)active.add('67227');document.getElementById('mPins').textContent=active.size.toLocaleString();document.getElementById('mPackages').textContent=Object.values(counts).reduce((s,n)=>s+n,0).toLocaleString();document.getElementById('mPickups').textContent=Object.values(pickupCounts).reduce((s,n)=>s+n,0).toLocaleString();document.getElementById('mCustomerPickups').textContent=pickupCount.toLocaleString();document.getElementById('mRedeliveries').textContent=Object.values(redeliveryCounts).reduce((s,n)=>s+n,0).toLocaleString()}
-function resetPlan(){if(expandedMap){expandedMap=false;document.querySelector('.app')?.classList.remove('map-expanded');const eb=document.getElementById('expandMapBtn');if(eb)eb.textContent='⛶ Expand Full Driver Map'}DRIVERS.forEach(d=>{assignments[d]=[];});completed.clear();activeDriver=null;counts={};rawCounts={};deliveryRawRows=[];deliveryHeaders=[];deliveryWaybillToZip={};pickupCount=0;pickupCounts={};pickupRawRows=[];pickupHeaders=[];pickupFileName='';pickupMatchedRows=0;pickupUnmatchedRows=0;redeliveryCounts={};redeliveryRawRows=[];redeliveryHeaders=[];redeliveryFileName='';redeliveryMatchedRows=0;redeliveryUnmatchedRows=0;document.getElementById('fileName').textContent='No delivery file loaded';document.getElementById('pickupFileName').textContent='No AS pickup file loaded';document.getElementById('redeliveryFileName').textContent='No redelivery file loaded';document.getElementById('fileInput').value='';document.getElementById('pickupFileInput').value='';document.getElementById('redeliveryFileInput').value='';applyPickupAdjustment();renderDrivers();renderActive();renderCompleted();updateMap();syncOptimizerFromDelivery('');toast('Current plan cleared. ITMS capture history remains available.')}
+function updateMetrics(){const active=new Set([...Object.keys(counts),...Object.keys(pickupCounts),...Object.keys(redeliveryCounts),...Object.keys(smartRouteCapture?.byZip||{})]);if(pickupCount)active.add('67227');document.getElementById('mPins').textContent=active.size.toLocaleString();document.getElementById('mPackages').textContent=Object.values(counts).reduce((s,n)=>s+n,0).toLocaleString();document.getElementById('mPickups').textContent=Object.values(pickupCounts).reduce((s,n)=>s+n,0).toLocaleString();document.getElementById('mCustomerPickups').textContent=pickupCount.toLocaleString();document.getElementById('mRedeliveries').textContent=Object.values(redeliveryCounts).reduce((s,n)=>s+n,0).toLocaleString();updateSmartRouteSummary()}
+function resetPlan(){if(smartRouteCapture)smartRouteClearedThrough=Math.max(smartRouteClearedThrough,Date.parse(smartRouteCapture.capturedAt));smartRouteAppliedAt=null;smartRouteCapture=null;smartRouteStandalone=false;smartRoutePullDone=true;clearTimeout(smartRoutePullTimer);smartRouteStatus('Plan cleared. Capture again in JD to sync new data.');if(expandedMap){expandedMap=false;document.querySelector('.app')?.classList.remove('map-expanded');const eb=document.getElementById('expandMapBtn');if(eb)eb.textContent='⛶ Expand Full Driver Map'}DRIVERS.forEach(d=>{assignments[d]=[];});completed.clear();activeDriver=null;counts={};rawCounts={};deliveryRawRows=[];deliveryHeaders=[];deliveryWaybillToZip={};pickupCount=0;pickupCounts={};pickupRawRows=[];pickupHeaders=[];pickupFileName='';pickupMatchedRows=0;pickupUnmatchedRows=0;redeliveryCounts={};redeliveryRawRows=[];redeliveryHeaders=[];redeliveryFileName='';redeliveryMatchedRows=0;redeliveryUnmatchedRows=0;document.getElementById('fileName').textContent='No delivery file loaded';document.getElementById('pickupFileName').textContent='No AS pickup file loaded';document.getElementById('redeliveryFileName').textContent='No redelivery file loaded';document.getElementById('fileInput').value='';document.getElementById('pickupFileInput').value='';document.getElementById('redeliveryFileInput').value='';applyPickupAdjustment();renderDrivers();renderActive();renderCompleted();updateMap();updateSmartRouteSummary();syncOptimizerFromDelivery('');toast('Current plan cleared. ITMS capture history remains available.')}
 function cleanHeader(h){return String(h||'').toLowerCase().replace(/[^a-z0-9]/g,'')}
 function normalizeWaybill(v){return String(v??'').trim().toUpperCase().replace(/\s+/g,'')}
 function findWaybillColumn(headers){
@@ -340,11 +488,11 @@ function importITMSDailyCapture(capture){
   const redeliveries=(c.redeliveries||[]).map(r=>({'JD Waybill Number':String(r?.waybill??r?.['JD Waybill Number']??'').trim(),'Receiver Zipcode':normZip(r?.zipcode??r?.['Receiver Zipcode']??'')})).filter(r=>r['JD Waybill Number']||r['Receiver Zipcode']);
   if(!deliveries.length&&!pickups.length&&!redeliveries.length){toast('No ITMS daily capture is available.');return false}
   try{
-    deliveryRawRows=deliveries;deliveryHeaders=['JD Waybill Number','Receiver Zipcode'];deliveryWaybillToZip={};rawCounts={};
+    deliveryRawRows=deliveries;deliveryHeaders=['JD Waybill Number','Receiver Zipcode'];deliveryWaybillToZip={};if(deliveries.length)smartRouteStandalone=false;rawCounts=smartRouteStandalone?smartRouteRawCounts():{};
     deliveries.forEach(r=>{const wb=normalizeWaybill(r['JD Waybill Number']);const z=normZip(r['Receiver Zipcode']);if(z){rawCounts[z]=(rawCounts[z]||0)+1;if(wb)deliveryWaybillToZip[wb]=z}});
     pickupRawRows=pickups;pickupHeaders=['JD Waybill Number','Sender Postal Code'];pickupFileName=pickups.length?`ITMS pickup capture · ${pickups.length.toLocaleString()} pickups`:'';
     redeliveryRawRows=redeliveries;redeliveryHeaders=['JD Waybill Number','Receiver Zipcode'];redeliveryFileName=redeliveries.length?`ITMS redelivery capture · ${redeliveries.length.toLocaleString()} redeliveries`:'';
-    document.getElementById('fileName').textContent=deliveries.length?`ITMS delivery capture · ${deliveries.length.toLocaleString()} parcels`:'No delivery ITMS capture';
+    document.getElementById('fileName').textContent=deliveries.length?`ITMS delivery capture · ${deliveries.length.toLocaleString()} parcels`:smartRouteStandalone?`Smart Route · ${smartRouteCapture.totalParcels.toLocaleString()} delivery parcels`:'No delivery ITMS capture';
     document.getElementById('pickupFileName').textContent=pickups.length?`ITMS pickup capture · ${pickups.length.toLocaleString()} pickups`:'No pickup ITMS capture';
     document.getElementById('redeliveryFileName').textContent=redeliveries.length?`ITMS redelivery capture · ${redeliveries.length.toLocaleString()} redeliveries`:'No redelivery ITMS capture';
     applyPickupAdjustment();DRIVERS.forEach(d=>{assignments[d]=[];});completed.clear();activeDriver=null;
@@ -397,7 +545,7 @@ window.addEventListener('message',e=>{
   if(d?.type==='ITMS_CAPTURE_DATA'&&Array.isArray(d.rows)&&d.rows.length)queueITMSDailyCapture({deliveries:d.rows,pickups:[],redeliveries:[]});
 });
 
-function parseWorkbook(file){const reader=new FileReader();reader.onload=e=>{try{const wb=XLSX.read(e.target.result,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]],rows=XLSX.utils.sheet_to_json(ws,{defval:''});const headers=Object.keys(rows[0]||{});const key=headers.find(k=>cleanHeader(k).includes('receiverzipcode'))||headers.find(k=>cleanHeader(k).includes('zipcode'));if(!key)throw new Error('Could not find a Receiver Zipcode column.');deliveryRawRows=rows;deliveryHeaders=headers;deliveryWaybillToZip={};const waybillKey=findWaybillColumn(headers);rawCounts={};rows.forEach(r=>{let z=String(r[key]??'').trim().replace(/\.0$/,'').replace(/\D/g,'');if(z)z=z.padStart(5,'0');if(z){rawCounts[z]=(rawCounts[z]||0)+1;if(waybillKey){const wb=normalizeWaybill(r[waybillKey]);if(wb)deliveryWaybillToZip[wb]=z}}});applyPickupAdjustment();DRIVERS.forEach(d=>{assignments[d]=[];});completed.clear();activeDriver=null;document.getElementById('fileName').textContent=`${file.name} · ${rows.length.toLocaleString()} parcels`;syncOptimizerFromDelivery(file.name);renderMap();renderDrivers();renderActive();renderCompleted();updateMetrics();toast(`Loaded ${rows.length.toLocaleString()} parcels across ${Object.keys(rawCounts).length} PINs.`);if(pickupRawRows.length)rematchPickups();if(redeliveryRawRows.length)rematchRedeliveries();const missing=Object.keys(counts).filter(z=>!features[z]);if(missing.length)setTimeout(()=>toast(`Map warning: ${missing.length} ZIP(s) not in boundary source.`),2400)}catch(err){console.error(err);toast(err.message||'Excel could not be read.')}};reader.readAsArrayBuffer(file)}
+function parseWorkbook(file){const reader=new FileReader();reader.onload=e=>{try{const wb=XLSX.read(e.target.result,{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]],rows=XLSX.utils.sheet_to_json(ws,{defval:''});const headers=Object.keys(rows[0]||{});const key=headers.find(k=>cleanHeader(k).includes('receiverzipcode'))||headers.find(k=>cleanHeader(k).includes('zipcode'));if(!key)throw new Error('Could not find a Receiver Zipcode column.');deliveryRawRows=rows;deliveryHeaders=headers;deliveryWaybillToZip={};const waybillKey=findWaybillColumn(headers);smartRouteStandalone=false;rawCounts={};rows.forEach(r=>{let z=String(r[key]??'').trim().replace(/\.0$/,'').replace(/\D/g,'');if(z)z=z.padStart(5,'0');if(z){rawCounts[z]=(rawCounts[z]||0)+1;if(waybillKey){const wb=normalizeWaybill(r[waybillKey]);if(wb)deliveryWaybillToZip[wb]=z}}});applyPickupAdjustment();DRIVERS.forEach(d=>{assignments[d]=[];});completed.clear();activeDriver=null;document.getElementById('fileName').textContent=`${file.name} · ${rows.length.toLocaleString()} parcels`;syncOptimizerFromDelivery(file.name);renderMap();renderDrivers();renderActive();renderCompleted();updateMetrics();toast(`Loaded ${rows.length.toLocaleString()} parcels across ${Object.keys(rawCounts).length} PINs.`);if(pickupRawRows.length)rematchPickups();if(redeliveryRawRows.length)rematchRedeliveries();const missing=Object.keys(counts).filter(z=>!features[z]);if(missing.length)setTimeout(()=>toast(`Map warning: ${missing.length} ZIP(s) not in boundary source.`),2400)}catch(err){console.error(err);toast(err.message||'Excel could not be read.')}};reader.readAsArrayBuffer(file)}
 
 function normalizePickupZip(v){
   const s=String(v??'').trim().replace(/\.0$/,'');
@@ -527,7 +675,7 @@ function parseRedeliveryWorkbook(file){
 }
 function projectPoint(lng,lat,bounds,width,height,pad){const x=pad+(lng-bounds.minX)/(bounds.maxX-bounds.minX||1)*(width-pad*2);const y=height-(pad+(lat-bounds.minY)/(bounds.maxY-bounds.minY||1)*(height-pad*2));return [x,y]}
 function featureSvgPath(f,bounds,width,height,pad){const g=f.geometry;if(!g)return '';const rings=[];if(g.type==='Polygon')rings.push(...(g.coordinates||[]));else if(g.type==='MultiPolygon')(g.coordinates||[]).forEach(poly=>rings.push(...(poly||[])));return rings.map(ring=>{if(!ring?.length)return '';return ring.map((p,i)=>{const q=projectPoint(Number(p[0]),Number(p[1]),bounds,width,height,pad);return `${i?'L':'M'} ${q[0].toFixed(2)} ${q[1].toFixed(2)}`}).join(' ')+' Z'}).join(' ')}
-function driverReportMapSvg(driver,width=1200,height=620,pad=38){
+function driverReportMapSvg(driver,width=1200,height=620,pad=38,capture=smartRouteCapture){
   const pins=new Set(assignments[driver]||[]);
   if(!pins.size)return '';
   // Build the map extent from this driver's PINs only — never the full depot map.
@@ -558,16 +706,19 @@ function driverReportMapSvg(driver,width=1200,height=620,pad=38){
     const c=visualCenter(f,layer);
     if(c){
       const [x,y]=projectPoint(c.lng,c.lat,bounds,width,height,pad);
-      const zone=zoneOf(f)||zoneForZip(z)||''; svg+=`<g><rect x="${(x-38).toFixed(2)}" y="${(y-24).toFixed(2)}" width="76" height="48" rx="7" fill="#fff" fill-opacity=".95" stroke="${driverColor}" stroke-width="1.6"/><text x="${x.toFixed(2)}" y="${(y-7).toFixed(2)}" text-anchor="middle" class="zip">${z}</text><text x="${x.toFixed(2)}" y="${(y+5).toFixed(2)}" text-anchor="middle" class="zone">ZONE ${zone}</text><text x="${x.toFixed(2)}" y="${(y+19).toFixed(2)}" text-anchor="middle" class="pkg">${counts[z]||0} parcels</text></g>`;
+      const zone=zoneOf(f)||zoneForZip(z)||'',stops=capture?(capture.byZip[z]?.stops||0):'N/A';
+      const parcelLabel=`${counts[z]||0} parcels`,stopLabel=`${stops} stops`;
+      const labelW=Math.max(100,Math.max(parcelLabel.length,stopLabel.length)*8+12);
+      svg+=`<g><rect x="${(x-labelW/2).toFixed(2)}" y="${(y-31).toFixed(2)}" width="${labelW}" height="62" rx="7" fill="#fff" fill-opacity=".95" stroke="${driverColor}" stroke-width="1.6"/><text x="${x.toFixed(2)}" y="${(y-14).toFixed(2)}" text-anchor="middle" class="zip">${z}</text><text x="${x.toFixed(2)}" y="${(y-2).toFixed(2)}" text-anchor="middle" class="zone">ZONE ${zone}</text><text x="${x.toFixed(2)}" y="${(y+12).toFixed(2)}" text-anchor="middle" class="pkg">${parcelLabel}</text><text x="${x.toFixed(2)}" y="${(y+26).toFixed(2)}" text-anchor="middle" class="pkg" style="fill:#0f766e">${stopLabel}</text></g>`;
     }
   });
   return `<svg class="map" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg"><style>.zip{font-family:Arial,sans-serif;font-size:14px;font-weight:800;fill:#111827;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.zone{font-family:Arial,sans-serif;font-size:10px;font-weight:700;fill:#64748b}.pkg{font-family:Arial,sans-serif;font-size:15px;font-weight:900;fill:#111827;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}</style>${svg}</svg>`;
 }
-function driverReportData(driver){
+function driverReportData(driver,capture=smartRouteCapture){
   const pins=[...(assignments[driver]||[])].sort((a,b)=>String(a).localeCompare(String(b)));
   return pins.map(z=>{
     const f=geojson.features.find(x=>zipOf(x)===z);
-    return {zip:z,zone:f?zoneOf(f):zoneForZip(z)||'',parcels:counts[z]||0,pickups:pickupCounts[z]||0,redeliveries:redeliveryCounts[z]||0};
+    return {zip:z,zone:f?zoneOf(f):zoneForZip(z)||'',parcels:counts[z]||0,stops:capture?(capture.byZip[z]?.stops||0):null,pickups:pickupCounts[z]||0,redeliveries:redeliveryCounts[z]||0};
   });
 }
 function downloadBlob(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),1200)}
@@ -595,78 +746,103 @@ async function exportDriverPlanPDF(){
   try{
     const {jsPDF}=window.jspdf;
     const pdf=new jsPDF({orientation:'portrait',unit:'mm',format:'a4',compress:true});
-    const pageW=210,pageH=297,margin=8,contentW=194;
-    const generated=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
-
-    for(let i=0;i<designated.length;i++){
-      if(i)pdf.addPage();
-      const d=designated[i],idx=DRIVERS.indexOf(d),color=DRIVER_COLORS[idx]||'#2563eb';
-      const rows=driverReportData(d),total=packages(assignments[d]),pick=pickups(assignments[d]),red=redeliveries(assignments[d]);
-      const lightColor=hexMix(color,'#ffffff',0.90);
-
-      // A4 route-plan layout matching the requested reference: header, large driver-only map,
-      // postcode table, three totals cards, and footer — all on one page.
-      pdf.setFillColor(...hexRgb(color));pdf.rect(0,0,pageW,3.5,'F');
-      pdf.setFillColor(...hexRgb(color));pdf.rect(margin,8,2.0,19,'F');
-      pdf.setTextColor(16,35,63);pdf.setFont('helvetica','bold');pdf.setFontSize(23);pdf.text(display(d),margin+7,19);
-      pdf.setFont('helvetica','normal');pdf.setFontSize(9.4);pdf.setTextColor(82,97,118);pdf.text('Route Overview – Assigned Postcodes',margin+7,25);
-      pdf.setDrawColor(...hexRgb(color));pdf.setLineWidth(.55);pdf.line(margin,29,pageW-margin,29);
-
-      // Total parcels card in the upper-right.
-      pdf.setFillColor(...hexRgb(lightColor));pdf.roundedRect(158,7,44,20,3,3,'F');
-      pdf.setTextColor(...hexRgb(color));pdf.setFont('helvetica','bold');pdf.setFontSize(16);pdf.text(String(total),186,17.2,{align:'center'});
-      pdf.setTextColor(82,97,118);pdf.setFontSize(6.3);pdf.text('TOTAL PARCELS',186,23.1,{align:'center'});
-
-      // Give the map a generous fixed area so it uses the empty space in the page.
-      const mapY=32, mapH=116;
-      const svg=driverReportMapSvg(d,1600,960,55);
+    const pageW=210,margin=8,contentW=194,rowH=4.2,tableHeaderH=7,tableEnd=247;
+    const date=new Date(),generated=date.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+    const captureDate=smartRouteCapture?new Date(smartRouteCapture.capturedAt):null;
+    const capture=captureDate&&Number.isFinite(captureDate.getTime())&&captureDate.toDateString()===date.toDateString()&&captureDate.getTime()<=date.getTime()+300000?smartRouteCapture:null;
+    const num=x=>x===null?'N/A':String(x);
+    const sum=(rows,key)=>rows.reduce((n,r)=>n+(r[key]||0),0);
+    // Freeze every driver’s rows and map before asynchronous rasterization.
+    // Extension updates during export must not change the report halfway through.
+    const plans=designated.map(d=>{
+      const idx=DRIVERS.indexOf(d),color=DRIVER_COLORS[idx]||'#2563eb',rows=driverReportData(d,capture),svg=driverReportMapSvg(d,1600,960,55,capture);
       if(!svg)throw new Error('Driver map could not be generated.');
-      const mapImgData=await svgToPngDataUrl(svg,1600,960);
-      pdf.addImage(mapImgData,'PNG',margin,mapY,contentW,mapH,undefined,'FAST');
-
-      let y=mapY+mapH+5;
-      pdf.setTextColor(16,35,63);pdf.setFont('helvetica','bold');pdf.setFontSize(9.5);pdf.text('PINs carried',margin,y);y+=3.5;
-      const tableHeaderH=7;
-      const availableTableH=253-y;
-      const maxRows=Math.max(1,Math.min(rows.length,Math.floor((availableTableH-tableHeaderH)/3.9)));
-      const displayRows=rows.slice(0,maxRows);
-      const rowH=displayRows.length>35?3.35:displayRows.length>25?3.65:4.0;
-      const colX=[margin+4,margin+43,margin+75,margin+112,margin+150];
+      const firstMax=Math.floor((tableEnd-156.5-tableHeaderH)/rowH),nextMax=Math.floor((tableEnd-37-tableHeaderH)/rowH);
+      const pages=[rows.slice(0,firstMax)];
+      for(let offset=firstMax;offset<rows.length;offset+=nextMax)pages.push(rows.slice(offset,offset+nextMax));
+      const mismatch=capture?rows.filter(r=>r.parcels!==(capture.byZip[r.zip]?.parcels||0)).length:0;
+      return {name:display(d),color,rows,svg,pages,total:sum(rows,'parcels'),stops:capture?sum(rows,'stops'):null,pick:sum(rows,'pickups'),red:sum(rows,'redeliveries'),mismatch};
+    });
+    const pageCount=plans.reduce((n,p)=>n+p.pages.length,0);let pageNo=0;
+    function fitText(value,x,y,maxW,preferred,min,opts={}){
+      let size=preferred;
+      pdf.setFontSize(size);
+      while(size>min&&pdf.getTextWidth(value)>maxW){size=Math.max(min,size-0.5);pdf.setFontSize(size);}
+      // An abnormally long display name cannot overlap the cards.
+      let label=value;
+      if(pdf.getTextWidth(label)>maxW){while(label.length&&pdf.getTextWidth(label+'...')>maxW)label=label.slice(0,-1);label+='...';}
+      pdf.text(label,x,y,opts);
+    }
+    function topCard(x,label,value,fill,text){
+      const w=30.5;pdf.setFillColor(...hexRgb(fill));pdf.roundedRect(x,7,w,20,3,3,'F');
+      pdf.setTextColor(...hexRgb(text));pdf.setFont('helvetica','bold');
+      fitText(num(value),x+w/2,17.2,w-5,16,9,{align:'center'});
+      pdf.setTextColor(82,97,118);pdf.setFontSize(6.3);pdf.text(label,x+w/2,23.1,{align:'center'});
+    }
+    function drawTable(rows,y){
+      const colX=[margin+4,margin+39,margin+65,margin+96,margin+126,margin+159];
+      const labels=['POSTCODE','ZONE','PARCELS','STOPS','PICKUPS','REDELIVERY'];
       pdf.setFillColor(37,99,235);pdf.rect(margin,y,contentW,tableHeaderH,'F');
-      pdf.setTextColor(255,255,255);pdf.setFont('helvetica','bold');pdf.setFontSize(displayRows.length>35?5.8:6.4);
-      pdf.text('POSTCODE',colX[0],y+4.6);pdf.text('ZONE',colX[1],y+4.6);pdf.text('PARCELS',colX[2],y+4.6);pdf.text('PICKUPS',colX[3],y+4.6);pdf.text('REDELIVERY',colX[4],y+4.6);
-      y+=tableHeaderH;pdf.setFont('helvetica','normal');pdf.setTextColor(23,32,51);pdf.setFontSize(displayRows.length>35?6.3:7.0);
-      displayRows.forEach((r,ri)=>{
+      pdf.setTextColor(255,255,255);pdf.setFont('helvetica','bold');pdf.setFontSize(6.7);
+      labels.forEach((v,i)=>pdf.text(v,colX[i],y+4.6));
+      y+=tableHeaderH;pdf.setFont('helvetica','normal');pdf.setTextColor(23,32,51);pdf.setFontSize(7.5);
+      rows.forEach((r,ri)=>{
         if(ri%2===0){pdf.setFillColor(248,250,252);pdf.rect(margin,y,contentW,rowH,'F')}
         const ty=y+rowH*.72;
-        pdf.text(r.zip,colX[0],ty);pdf.text(String(r.zone),colX[1],ty);pdf.text(String(r.parcels),colX[2],ty);pdf.text(String(r.pickups),colX[3],ty);pdf.text(String(r.redeliveries),colX[4],ty);
+        [r.zip,String(r.zone),num(r.parcels),num(r.stops),num(r.pickups),num(r.redeliveries)].forEach((v,i)=>pdf.text(v,colX[i],ty));
         pdf.setDrawColor(225,231,238);pdf.setLineWidth(.22);pdf.line(margin,y+rowH,pageW-margin,y+rowH);y+=rowH;
       });
-      if(displayRows.length<rows.length){
-        pdf.setFontSize(5.8);pdf.setTextColor(100,116,139);pdf.text(`+ ${rows.length-displayRows.length} additional PINs`,pageW-margin,y+3.2,{align:'right'});
-      }
-
-      // Bottom summary cards — total parcels is explicitly repeated at the bottom.
-      const summaryY=257,summaryH=14,gap=4,cardW=(contentW-gap*2)/3;
-      const cards=[
-        {x:margin,label:'TOTAL PARCELS',value:total,fill:'#EEF6FF',text:color},
-        {x:margin+cardW+gap,label:'TOTAL PICKUPS',value:pick,fill:'#ECF9F0',text:'#15803D'},
-        {x:margin+(cardW+gap)*2,label:'TOTAL REDELIVERIES',value:red,fill:'#FFF0F0',text:'#B91C1C'}
-      ];
-      cards.forEach(c=>{
-        pdf.setFillColor(...hexRgb(c.fill));pdf.roundedRect(c.x,summaryY,cardW,summaryH,2.5,2.5,'F');
-        pdf.setTextColor(...hexRgb(c.text));pdf.setFont('helvetica','bold');pdf.setFontSize(6.3);pdf.text(c.label,c.x+cardW/2,summaryY+5.1,{align:'center'});
-        pdf.setFontSize(14.5);pdf.text(String(c.value),c.x+cardW/2,summaryY+11.5,{align:'center'});
-      });
-
-      // Footer.
-      pdf.setDrawColor(214,222,232);pdf.setLineWidth(.35);pdf.line(margin,276,pageW-margin,276);
-      pdf.setTextColor(82,97,118);pdf.setFont('helvetica','normal');pdf.setFontSize(7);
-      pdf.text('Mannheim Depot – Driver Route Plan',margin,284);
-      pdf.text(`Generated on ${generated}`,105,284,{align:'center'});
-      pdf.text(`Page ${i+1} of ${designated.length}`,pageW-margin,284,{align:'right'});
+      return y;
     }
-    pdf.save('Mannheim_Driver_Plan.pdf');toast(`PDF created: ${designated.length} driver page${designated.length>1?'s':''}.`);
+    for(const plan of plans){
+      const {color,total,stops,pick,red}=plan,lightColor=hexMix(color,'#ffffff',0.90);
+      const mapImgData=await svgToPngDataUrl(plan.svg,1600,960);
+      for(let part=0;part<plan.pages.length;part++){
+        if(pageNo)pdf.addPage();pageNo++;
+        pdf.setFillColor(...hexRgb(color));pdf.rect(0,0,pageW,3.5,'F');
+        pdf.setFillColor(...hexRgb(color));pdf.rect(margin,8,2,19,'F');
+        pdf.setTextColor(16,35,63);pdf.setFont('helvetica','bold');fitText(String(plan.name),margin+7,19,119,23,10);
+        pdf.setFont('helvetica','normal');pdf.setFontSize(9.4);pdf.setTextColor(82,97,118);
+        pdf.text(part?'Route Overview - Postcodes continued':'Route Overview - Assigned Postcodes',margin+7,25);
+        pdf.setDrawColor(...hexRgb(color));pdf.setLineWidth(.55);pdf.line(margin,29,pageW-margin,29);
+        topCard(138,'TOTAL PARCELS',total,lightColor,color);
+        topCard(171.5,'TOTAL STOPS',stops,'#EAF7F5','#0F766E');
+        let y;
+        if(!part){
+          pdf.addImage(mapImgData,'PNG',margin,32,contentW,116,undefined,'FAST');
+          y=153;pdf.setTextColor(16,35,63);pdf.setFont('helvetica','bold');pdf.setFontSize(9.5);pdf.text('PINs carried',margin,y);y+=3.5;
+        }else y=37;
+        y=drawTable(plan.pages[part],y);
+        if(part<plan.pages.length-1){
+          pdf.setTextColor(82,97,118);pdf.setFont('helvetica','normal');pdf.setFontSize(6.7);
+          pdf.text('More postcodes on the next page.',pageW-margin,250.5,{align:'right'});
+        }
+        const note=capture
+          ? `JD stops captured ${captureDate.toLocaleString('en-GB')}${plan.mismatch?` | JD parcel count differs for ${plan.mismatch} PIN(s)`:''}`
+          : 'N/A stops: no verified Smart Route capture from today.';
+        pdf.setTextColor(82,97,118);pdf.setFont('helvetica','normal');pdf.setFontSize(6.6);
+        pdf.text(note+(plan.pages.length>1?' | Driver totals on every page.':''),margin,254);
+        const summaryY=257,summaryH=14,gap=3,cardW=(contentW-gap*3)/4;
+        const cards=[
+          {label:'TOTAL PARCELS',value:total,fill:'#EEF6FF',text:color},
+          {label:'TOTAL STOPS',value:stops,fill:'#EAF7F5',text:'#0F766E'},
+          {label:'TOTAL PICKUPS',value:pick,fill:'#ECF9F0',text:'#15803D'},
+          {label:'TOTAL REDELIVERIES',value:red,fill:'#FFF0F0',text:'#B91C1C'}
+        ];
+        cards.forEach((c,i)=>{
+          const x=margin+(cardW+gap)*i;
+          pdf.setFillColor(...hexRgb(c.fill));pdf.roundedRect(x,summaryY,cardW,summaryH,2.5,2.5,'F');
+          pdf.setTextColor(...hexRgb(c.text));pdf.setFont('helvetica','bold');pdf.setFontSize(6.3);pdf.text(c.label,x+cardW/2,summaryY+5.1,{align:'center'});
+          fitText(num(c.value),x+cardW/2,summaryY+11.5,cardW-5,14.5,9,{align:'center'});
+        });
+        pdf.setDrawColor(214,222,232);pdf.setLineWidth(.35);pdf.line(margin,276,pageW-margin,276);
+        pdf.setTextColor(82,97,118);pdf.setFont('helvetica','normal');pdf.setFontSize(7);
+        pdf.text('Mannheim Depot - Driver Route Plan',margin,284);
+        pdf.text(`Generated on ${generated}`,105,284,{align:'center'});
+        pdf.text(`Page ${pageNo} of ${pageCount}`,pageW-margin,284,{align:'right'});
+      }
+    }
+    pdf.save('Mannheim_Driver_Plan.pdf');toast(`PDF created: ${pageCount} page${pageCount===1?'':'s'} for ${designated.length} driver${designated.length===1?'':'s'}.`);
   }catch(err){console.error(err);toast('Could not create the PDF. Please try again.')}finally{btn.disabled=false;btn.textContent=old}
 }
 function hexRgb(hex){const h=String(hex).replace('#','');return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)]}
@@ -677,8 +853,9 @@ let expandedMap=false,expandedPrevView=null;
 function assignedMapBounds(){const b=L.latLngBounds([]);let found=false;visibleDrivers().forEach(d=>(assignments[d]||[]).forEach(z=>{const l=features[z];if(l){b.extend(l.getBounds());found=true}}));return found?b:null}
 function toggleExpandedMap(){if(!map){toast('Upload the daily Excel file first.');return}const app=document.querySelector('.app');if(!expandedMap){const b=assignedMapBounds();if(!b){toast('Assign at least one postcode before expanding the map.');return}const c=map.getCenter();expandedPrevView={center:[c.lat,c.lng],zoom:map.getZoom()};expandedMap=true;app.classList.add('map-expanded');const btn=document.getElementById('expandMapBtn');if(btn)btn.textContent='✕ Exit Expanded Map';setTimeout(()=>{map.invalidateSize();map.fitBounds(b.pad(.07),{animate:false,maxZoom:11})},40)}else{expandedMap=false;app.classList.remove('map-expanded');const btn=document.getElementById('expandMapBtn');if(btn)btn.textContent='⛶ Expand Full Driver Map';setTimeout(()=>{map.invalidateSize();if(expandedPrevView)map.setView(expandedPrevView.center,expandedPrevView.zoom,{animate:false})},40)}}
 function loadGeo(){geojson=GEOJSON_DATA;features={};geojson.features.forEach(f=>features[zipOf(f)]=null);}
+document.getElementById('smartRouteClearBtn').onclick=clearSmartRouteLayer;
 document.getElementById('itmsPageImportBtn').onclick=()=>importLatestITMSCapture();document.getElementById('uploadBtn').onclick=()=>document.getElementById('fileInput').click();document.getElementById('fileInput').onchange=e=>{if(e.target.files[0])parseWorkbook(e.target.files[0])};document.getElementById('pickupUploadBtn').onclick=()=>document.getElementById('pickupFileInput').click();document.getElementById('pickupFileInput').onchange=e=>{if(e.target.files[0])parsePickupWorkbook(e.target.files[0])};document.getElementById('redeliveryUploadBtn').onclick=()=>document.getElementById('redeliveryFileInput').click();document.getElementById('redeliveryFileInput').onchange=e=>{if(e.target.files[0])parseRedeliveryWorkbook(e.target.files[0])};document.getElementById('resetBtn').onclick=resetPlan;document.getElementById('exportBtn').onclick=exportDriverPlanPDF;document.getElementById('pickupMinus').onclick=()=>{pickupCount=Math.max(0,pickupCount-1);applyPickupAdjustment();updateMap()};document.getElementById('pickupPlus').onclick=()=>{pickupCount=Math.min(pickupMaximum(),pickupCount+1);applyPickupAdjustment();updateMap()};document.getElementById('pickupCountInput').onchange=()=>{pickupCount=Number(document.getElementById('pickupCountInput').value)||0;applyPickupAdjustment();updateMap()};document.getElementById('pickupCountInput').oninput=()=>{pickupCount=Number(document.getElementById('pickupCountInput').value)||0;applyPickupAdjustment()};document.getElementById('expandMapBtn').onclick=toggleExpandedMap;
-(async()=>{try{await loadGeo();renderDrivers();renderActive()}catch(e){toast('Could not load postcode map. Use a local web server instead of opening index.html directly.')}})();
+(async()=>{try{await loadGeo();if(smartRouteCapture&&!map)refreshSmartRouteView();renderDrivers();renderActive();updateSmartRouteSummary()}catch(e){toast('Could not load postcode map. Use a local web server instead of opening index.html directly.')}})();
 
 // ---- Integrated browser optimizer ----
 const ZIP_RULE_DATA=[{"zip":"67227","zone":1},{"zip":"67125","zone":1},{"zip":"67059","zone":1},{"zip":"67063","zone":1},{"zip":"67061","zone":1},{"zip":"67065","zone":1},{"zip":"67067","zone":1},{"zip":"67069","zone":1},{"zip":"67071","zone":1},{"zip":"67112","zone":1},{"zip":"67245","zone":1},{"zip":"67133","zone":1},{"zip":"67136","zone":1},{"zip":"67117","zone":2},{"zip":"67105","zone":2},{"zip":"67166","zone":2},{"zip":"67122","zone":2},{"zip":"67165","zone":2},{"zip":"67346","zone":2},{"zip":"67141","zone":2},{"zip":"68165","zone":3},{"zip":"68161","zone":3},{"zip":"68305","zone":3},{"zip":"68259","zone":3},{"zip":"68309","zone":3},{"zip":"68549","zone":3},{"zip":"68167","zone":3},{"zip":"68169","zone":3},{"zip":"68159","zone":3},{"zip":"68163","zone":3},{"zip":"68239","zone":3},{"zip":"68307","zone":3},{"zip":"68219","zone":3},{"zip":"68199","zone":3},{"zip":"68542","zone":4},{"zip":"68519","zone":4},{"zip":"69469","zone":4},{"zip":"69493","zone":4},{"zip":"69514","zone":4},{"zip":"69488","zone":4},{"zip":"69517","zone":4},{"zip":"69518","zone":4},{"zip":"69509","zone":4},{"zip":"69502","zone":4},{"zip":"68229","zone":5},{"zip":"69251","zone":5},{"zip":"68535","zone":5},{"zip":"69123","zone":5},{"zip":"69115","zone":5},{"zip":"69117","zone":5},{"zip":"69124","zone":5},{"zip":"69126","zone":5},{"zip":"69214","zone":5},{"zip":"69207","zone":5},{"zip":"69181","zone":5},{"zip":"68526","zone":6},{"zip":"69198","zone":6},{"zip":"69121","zone":6},{"zip":"69120","zone":6},{"zip":"69221","zone":6},{"zip":"69118","zone":6},{"zip":"69250","zone":6},{"zip":"69253","zone":6},{"zip":"69239","zone":6},{"zip":"69151","zone":6},{"zip":"69259","zone":6},{"zip":"68789","zone":7},{"zip":"69190","zone":7},{"zip":"69254","zone":7},{"zip":"69231","zone":7},{"zip":"69242","zone":7},{"zip":"69168","zone":7},{"zip":"69234","zone":7},{"zip":"69226","zone":7},{"zip":"68782","zone":8},{"zip":"68766","zone":8},{"zip":"68775","zone":8},{"zip":"68799","zone":8},{"zip":"68723","zone":8},{"zip":"68804","zone":8},{"zip":"68794","zone":8},{"zip":"68809","zone":8},{"zip":"68753","zone":8},{"zip":"67126","zone":9},{"zip":"67149","zone":9},{"zip":"67454","zone":9},{"zip":"67459","zone":9},{"zip":"67435","zone":9},{"zip":"67433","zone":9}];
@@ -753,5 +930,6 @@ spc$('spcCopy').onclick=async()=>{if(!spcDetected.length)return;await navigator.
 spc$('spcXlsx').onclick=()=>{if(!spcDetected.length)return;const data=spcDetected.map((code,i)=>({No:i+1,'Sender Postal Code':code}));const wb=XLSX.utils.book_new();const ws=XLSX.utils.json_to_sheet(data);XLSX.utils.book_append_sheet(wb,ws,'Sender Postal Codes');XLSX.writeFile(wb,'Sender_Postal_Codes.xlsx')};
 spc$('spcCsv').onclick=()=>{if(!spcDetected.length)return;const csv='Sender Postal Code\n'+spcDetected.join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='Sender_Postal_Codes.csv';a.click();URL.revokeObjectURL(a.href)};
 
+setTimeout(requestSmartRoute,0);
 </script>
 </body></html>
