@@ -131,17 +131,6 @@
 </div><div class="toast" id="toast"></div>
 <script>
 const DRIVERS=Array.from({length:10},(_,i)=>`Driver ${i+1}`);
-/* Deterministic German postcode fallback coordinates.
-   Used when an external geocoder is unavailable/rate-limited.
-   68219 is Mannheim-Rheinau. */
-const PIN_COORDINATE_FALLBACKS={
-  '68219':{lat:49.431343,lon:8.531316}
-};
-function fallbackPinLocation(zip){
-  const p=PIN_COORDINATE_FALLBACKS[String(zip||'').trim()];
-  return p?{lat:p.lat,lon:p.lon}:null;
-}
-
 const DRIVER_COLORS=['#E63946','#277DA1','#2A9D8F','#8E44AD','#F4A261','#D97706','#4361EE','#C2185B','#00897B','#6D4C41'];
 const ZONE_COLORS={1:'#F4D35E',2:'#E98B8B',3:'#7EA6E0',4:'#8FCB9B',5:'#B58AC8',6:'#F2A65A',7:'#70C9C9',8:'#D8B07A',9:'#9B8FD4'};
 const DEPOT=[49.54543,8.34155];
@@ -196,11 +185,7 @@ async function ensureStandaloneAuxPoints(){
   const validGermany=(lat,lon)=>Number.isFinite(lat)&&Number.isFinite(lon)&&lat>=47&&lat<=55&&lon>=5&&lon<=16;
 
   async function locate(z){
-    // First use deterministic local postcode fallbacks.
-    const fixed=fallbackPinLocation(z);
-    if(fixed)return fixed;
-
-    // Then use coordinates explicitly supplied by the auxiliary data.
+    // First use coordinates explicitly supplied by the auxiliary data.
     for(const type of ['pickup','redelivery']){
       const rows=auxRows(type);
       const loc=auxLocations(rows);
@@ -468,7 +453,7 @@ function renderBulkyMap(){
       iconAnchor:[markerWidth/2,markerHeight/2]
     });
 
-    const marker=L.marker([p.lat,p.lon],{icon,zIndexOffset:1000,keyboard:true}).addTo(map);
+    const marker=L.marker([p.lat,p.lon],{icon,zIndexOffset:100,keyboard:true}).addTo(map);
     marker.on('click',e=>{
       L.DomEvent.stopPropagation(e);
       selectCombinedPin(z,types);
@@ -512,7 +497,7 @@ function showBulkyMissingWarning(missing){
   if(missing.delivery.length)parts.push(formatMissingPins('Delivery',missing.delivery));
   if(missing.pickup.length)parts.push(formatMissingPins('Pickup',missing.pickup));
   if(missing.redelivery.length)parts.push(formatMissingPins('Redelivery',missing.redelivery));
-  const message=`UNASSIGNED PIN CODES:\n\n${parts.join('\n\n')}\n\nThese PINs still need a driver. This is only a warning — you can continue assigning drivers and the Driver Plan PDF can still be exported.`;
+  const message=`UNASSIGNED PIN CODES:\n\n${parts.join('\n\n')}\n\nThese PINs still need a driver. You can continue assigning other drivers, but the Driver Plan PDF cannot be exported until all are assigned.`;
   toast(`Plan incomplete — ${missing.delivery.length+missing.pickup.length+missing.redelivery.length} PINs still unassigned.`);
   alert(message);
 }
@@ -535,7 +520,7 @@ function finishBulkyActiveDriver(){
     const proceed=confirm(
       `${missingTotal} PIN${missingTotal===1?' is':'s are'} still unassigned.\n\n`+
       parts.join('\n')+
-      `\n\nYou can continue to the next driver now. This is only a warning; the Driver Plan PDF can still be exported with unassigned PINs.\n\nContinue with ${bulkyDisplay(finishingDriver)}?`
+      `\n\nYou can continue to the next driver now. The remaining PINs must be assigned before exporting the Driver Plan PDF.\n\nContinue with ${bulkyDisplay(finishingDriver)}?`
     );
     if(!proceed)return;
   }
@@ -680,16 +665,10 @@ async function loadBulkyRows(rows,label='ITMS Bulky capture'){
   }
 
   const missing=[...unique];
-  // Apply deterministic local fallbacks before external geocoders.
-  missing.forEach(z=>{
-    const p=fallbackPinLocation(z);
-    if(p)lookup[z]=p;
-  });
-  const stillMissing=missing.filter(z=>!lookup[z]);
-  if(stillMissing.length){
-    toast(`Finding locations for ${stillMissing.length} PINs…`);
-    for(let i=0;i<stillMissing.length;i+=4){
-      const batch=stillMissing.slice(i,i+4);
+  if(missing.length){
+    toast(`Finding locations for ${missing.length} PINs…`);
+    for(let i=0;i<missing.length;i+=4){
+      const batch=missing.slice(i,i+4);
       const results=await Promise.all(batch.map(async z=>[z,await geocodeGermanPin(z)]));
       results.forEach(([z,p])=>{if(p)lookup[z]=p});
     }
@@ -714,10 +693,6 @@ async function loadBulkyRows(rows,label='ITMS Bulky capture'){
     if(validGermany(lat,lon))lookup[z]={lat,lon};
   });
   bulkyPoints=unique.map(z=>lookup[z]?{zip:z,lat:lookup[z].lat,lon:lookup[z].lon}:null).filter(Boolean);
-  if(unique.includes('68219')&&!bulkyPoints.some(p=>p.zip==='68219')){
-    const p=fallbackPinLocation('68219');
-    if(p)bulkyPoints.push({zip:'68219',lat:p.lat,lon:p.lon});
-  }
   const fn=document.getElementById('fileName');if(fn)fn.textContent=`${label} · ${rows.length.toLocaleString()} bulky rows`;
   updateBulkyMetrics();setMode('bulky');renderBulkyMap();renderBulkyDrivers();renderBulkyActive();renderBulkyCompleted();
   const unresolved=unique.filter(z=>!lookup[z]);if(unresolved.length)toast(`${unresolved.length} PIN(s) could not be located: ${unresolved.join(', ')}`);else toast(`Loaded ${unique.length} bulky PINs from ${label}.`);
@@ -805,11 +780,11 @@ function exportBulkyCsv(){const out=[['Driver','Driver Name','Postcode','Bulky C
 function validateBeforeBulkyPdfExport(){
   const missing=bulkyPlanValidation();
   const total=missing.delivery.length+missing.pickup.length+missing.redelivery.length;
-  if(total){
-    showBulkyMissingWarning(missing);
-    toast(`Warning: ${total} PIN${total===1?' is':'s are'} still unassigned. PDF export will continue.`);
-  }
-  return true;
+  if(!total)return true;
+
+  showBulkyMissingWarning(missing);
+  toast(`PDF export blocked — ${total} PIN${total===1?' is':'s are'} still unassigned.`);
+  return false;
 }
 
 function exportBulkyDriverPdf(){
