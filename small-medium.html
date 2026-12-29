@@ -199,7 +199,7 @@ let mapUpdateSuspended=false;
 let smartRouteCapture=null,smartRouteStandalone=false;
 let smartRouteClearedThrough=0,smartRouteAppliedAt=null,smartRouteDeclinedAt=null;
 let smartRoutePullId=null,smartRoutePullDone=false,smartRoutePullTries=0,smartRoutePullTimer=null;
-const SMART_ROUTE_PLANNER_ORIGIN='https://mannheim-depot-optimiser.onrender.com';
+const SMART_ROUTE_PLANNER_ORIGIN='https://mannheim-depot-optimiser-3qwa.onrender.com';
 function smartRoutePageAllowed(){return window.top===window&&window.location.origin===SMART_ROUTE_PLANNER_ORIGIN&&window.location.pathname==='/small-medium.html'}
 function smartRouteStatus(message,state='waiting'){
   const el=document.getElementById('smartRouteAutoStatus');if(!el)return;el.textContent=message;el.dataset.state=state;
@@ -277,7 +277,7 @@ function requestSmartRoute(){
   clearTimeout(smartRoutePullTimer);
   window.postMessage({source:'mannheim-depot-planner',type:'SMART_ROUTE_SYNC_REQUEST',requestId:smartRoutePullId},window.location.origin);
   if(++smartRoutePullTries<8)smartRoutePullTimer=setTimeout(requestSmartRoute,1200);
-  else smartRoutePullTimer=setTimeout(()=>{if(!smartRoutePullDone&&!smartRouteCapture)smartRouteStatus('Extension not connected. Update to v1.9.1 and reload this page.','warning');},1200);
+  else smartRoutePullTimer=setTimeout(()=>{if(!smartRoutePullDone&&!smartRouteCapture)smartRouteStatus('Extension not connected. Update to v1.9.3 and reload this page.','warning');},1200);
 }
 window.addEventListener('message',e=>{
   if(!smartRoutePageAllowed()||e.source!==window||e.origin!==window.location.origin)return;
